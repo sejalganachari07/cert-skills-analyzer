@@ -363,8 +363,142 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   )
 }
 
+// ── Gap Map ────────────────────────────────────────────────────────────────────
+type DomainTree = Record<string, Record<string, string[]>> // domain → topic → skills[]
+
+function buildTree(skills: string[], detailList: SkillDetail[]): DomainTree {
+  const lookup = new Map<string, { domain: string; topic: string }>()
+  for (const s of detailList) {
+    lookup.set(s.skill_name.toLowerCase(), {
+      domain: s.domain?.trim() || 'General',
+      topic:  s.topic?.trim()  || 'Core',
+    })
+  }
+  const tree: DomainTree = {}
+  for (const skill of skills) {
+    const info   = lookup.get(skill.toLowerCase()) ?? { domain: 'General', topic: 'Core' }
+    const domain = info.domain
+    const topic  = info.topic || 'Core'
+    ;(tree[domain] ??= {})[topic] ??= []
+    tree[domain][topic].push(skill)
+  }
+  return tree
+}
+
+function GapMap({ report }: { report: CertificationReport }) {
+  const missingTree = buildTree(report.missing_skills, report.canonical_skills_detail)
+  const extraTree   = buildTree(report.extra_skills,   report.blob_skills_detail)
+
+  const hasGap = report.missing_skills.length > 0 || report.extra_skills.length > 0
+
+  if (!hasGap)
+    return (
+      <div className="py-16 text-center">
+        <div className="w-12 h-12 bg-emerald-50 border border-emerald-200 rounded-full flex items-center justify-center mx-auto mb-3">
+          <svg className="w-5 h-5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
+        <p className="text-sm font-semibold text-gray-700">No skill gap detected</p>
+        <p className="text-xs text-gray-400 mt-1">All canonical skills are covered by the AI extraction.</p>
+      </div>
+    )
+
+  function DomainSection({ tree, variant }: { tree: DomainTree; variant: 'red' | 'amber' }) {
+    const domains = Object.entries(tree)
+    if (domains.length === 0) return <p className="text-xs text-gray-400 italic">None</p>
+
+    const domainBorder = variant === 'red' ? 'border-red-200 bg-red-50/40' : 'border-amber-200 bg-amber-50/40'
+    const domainLabel  = variant === 'red' ? 'text-red-700 bg-red-100'     : 'text-amber-700 bg-amber-100'
+    const topicColor   = variant === 'red' ? 'text-red-500'                : 'text-amber-600'
+    const skillCls     = variant === 'red'
+      ? 'bg-white border border-red-200 text-red-700'
+      : 'bg-white border border-amber-200 text-amber-700'
+
+    return (
+      <div className="space-y-3">
+        {domains.map(([domain, topics]) => (
+          <div key={domain} className={`rounded-xl border ${domainBorder} overflow-hidden`}>
+            {/* Domain header */}
+            <div className="flex items-center gap-2 px-4 py-2.5 border-b border-inherit">
+              <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md ${domainLabel}`}>
+                {domain}
+              </span>
+              <span className="text-[10px] text-gray-400 font-medium">
+                {Object.values(topics).flat().length} skill{Object.values(topics).flat().length !== 1 ? 's' : ''}
+              </span>
+            </div>
+            {/* Topics (parents) → skills (children) */}
+            <div className="px-4 py-3 space-y-3">
+              {Object.entries(topics).map(([topic, skills]) => (
+                <div key={topic}>
+                  {Object.keys(topics).length > 1 && (
+                    <p className={`text-[10px] font-semibold uppercase tracking-wide mb-1.5 flex items-center gap-1.5 ${topicColor}`}>
+                      <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 8 8">
+                        <circle cx="4" cy="4" r="3" />
+                      </svg>
+                      {topic}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-1.5 pl-4">
+                    {skills.map(s => (
+                      <span key={s} className={`inline-block px-2.5 py-1 rounded-lg text-xs font-medium ${skillCls}`}>
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Legend */}
+      <div className="flex items-center gap-4 text-xs text-gray-500 flex-wrap">
+        <span className="flex items-center gap-1.5">
+          <span className="w-3 h-3 rounded bg-red-100 border border-red-200 inline-block" />
+          Domain (high-level capability)
+        </span>
+        <span className="flex items-center gap-1.5">
+          <svg className="w-2.5 h-2.5 text-gray-400" fill="currentColor" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>
+          Topic (parent skill)
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-14 h-4 rounded-lg border border-gray-200 bg-white" />
+          Sub-skill
+        </span>
+      </div>
+
+      {report.missing_skills.length > 0 && (
+        <div>
+          <SectionHeading>
+            <span className="w-2 h-2 rounded-full bg-red-500 inline-block" />
+            Missing skills — in canonical, not extracted ({report.missing_skills.length})
+          </SectionHeading>
+          <DomainSection tree={missingTree} variant="red" />
+        </div>
+      )}
+
+      {report.extra_skills.length > 0 && (
+        <div>
+          <SectionHeading>
+            <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+            Extra skills — extracted but not in canonical ({report.extra_skills.length})
+          </SectionHeading>
+          <DomainSection tree={extraTree} variant="amber" />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
-type Tab = 'overview' | 'canonical' | 'blob' | 'analysis'
+type Tab = 'overview' | 'canonical' | 'blob' | 'analysis' | 'gap'
 
 export default function ResultCard({ report }: Props) {
   const [open, setOpen]           = useState(false)
@@ -377,10 +511,13 @@ export default function ResultCard({ report }: Props) {
   const barColor     = pct >= 80 ? 'bg-emerald-500' : pct >= 50 ? 'bg-amber-400' : 'bg-red-400'
   const scoreColor   = pct >= 80 ? 'text-emerald-600' : pct >= 50 ? 'text-amber-600' : 'text-red-500'
 
+  const gapCount = report.missing_skills.length + report.extra_skills.length
+
   const TABS: { id: Tab; label: string; count?: number }[] = [
     { id: 'overview',  label: 'Overview' },
     { id: 'canonical', label: 'Canonical Skills', count: report.canonical_skills_detail.length },
     { id: 'blob',      label: 'AI Extracted',     count: report.blob_skills_detail.length },
+    { id: 'gap',       label: 'Gap Map',           count: gapCount },
     { id: 'analysis',  label: 'Analysis' },
   ]
 
@@ -433,8 +570,11 @@ export default function ResultCard({ report }: Props) {
                   }`}>
                 {t.label}
                 {t.count !== undefined && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold
-                    ${tab === t.id ? 'bg-orange-100 text-orange-600' : 'bg-gray-200 text-gray-500'}`}>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    t.id === 'gap' && t.count > 0
+                      ? tab === t.id ? 'bg-red-100 text-red-600' : 'bg-red-50 text-red-500'
+                      : tab === t.id ? 'bg-orange-100 text-orange-600' : 'bg-gray-200 text-gray-500'
+                  }`}>
                     {t.count}
                   </span>
                 )}
@@ -490,6 +630,28 @@ export default function ResultCard({ report }: Props) {
                     <TagList skills={report.extra_skills} variant="yellow" emptyText="None extra" />
                   </div>
                 </div>
+
+                {gapCount > 0 && (
+                  <button
+                    onClick={() => setTab('gap')}
+                    className="w-full flex items-center justify-between px-5 py-3.5 rounded-xl bg-red-500 hover:bg-red-600 text-white transition-colors shadow-sm"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
+                        <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                        </svg>
+                      </div>
+                      <div className="text-left">
+                        <p className="text-sm font-semibold leading-tight">View Skill Gap Map</p>
+                        <p className="text-xs text-white/70 leading-tight">{report.missing_skills.length} missing · {report.extra_skills.length} extra — grouped by domain</p>
+                      </div>
+                    </div>
+                    <svg className="w-4 h-4 text-white/80 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                )}
               </div>
             )}
 
@@ -519,6 +681,11 @@ export default function ResultCard({ report }: Props) {
                   : <SkillsGraph skills={report.blob_skills_detail} certName={report.certification} />
                 }
               </div>
+            )}
+
+            {/* ── Gap Map tab ── */}
+            {tab === 'gap' && (
+              <GapMap report={report} />
             )}
 
             {/* ── Analysis tab ── */}
